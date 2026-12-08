@@ -18,6 +18,7 @@ import { drawScene } from "./render";
 import { setLocale, t, useLocale } from "./i18n";
 import { drawMagnifier } from "./magnifier";
 import { Toolbar } from "./Toolbar";
+import { LongShotResult } from "./LongShotResult";
 import { ACCENT } from "./theme";
 
 type Meta = {
@@ -1301,25 +1302,13 @@ export function Overlay() {
 
   if (longShot) {
     return (
-      <div className="stage long-shot">
-        <img src={longShot.url} alt="" />
-        {skippedFrames > 0 && (
-          <div className="hint">{t("overlay.longshot.skipped", { frames: skippedFrames })}</div>
-        )}
-        <div className="toolbar" style={{ left: "50%", top: 12, transform: "translateX(-50%)" }}>
-          <button
-            className="primary"
-            onClick={() => void copyLongShot(longShot.blob)}
-            title={t("overlay.longshot.copy.title")}
-          >
-            {t("overlay.longshot.copy")}
-          </button>
-          <button onClick={() => void saveLongShot(longShot.blob)}>
-            {t("overlay.longshot.save")}
-          </button>
-          <button onClick={() => void cancel()}>{t("app.close")}</button>
-        </div>
-      </div>
+      <LongShotResult
+        url={longShot.url}
+        skippedFrames={skippedFrames}
+        onCopy={() => void copyLongShot(longShot.blob)}
+        onSave={() => void saveLongShot(longShot.blob)}
+        onCancel={cancel}
+      />
     );
   }
 

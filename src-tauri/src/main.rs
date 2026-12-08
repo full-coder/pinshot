@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::Emitter;
@@ -1758,11 +1759,12 @@ fn start_capture(app: AppHandle) {
     let state = app.state::<AppState>();
     state.capture_started.store(now_micros(), Ordering::SeqCst);
     state.first_frame.store(false, Ordering::SeqCst);
-    state.capture_serial.fetch_add(1, Ordering::SeqCst);
+    let serial = state.capture_serial.fetch_add(1, Ordering::SeqCst) + 1;
     // No window enumeration here: it costs 5–15 ms of every capture and only the scroll
     // capture needs a target app, which it resolves from its own region when it starts.
     if state.overlay_open.swap(true, Ordering::SeqCst) {
         // Already selecting: treat the hotkey as "cancel", like Esc.
+        diag("capture: hotkey while overlay is open — cancelling");
         close_overlays(&app);
         return;
     }
@@ -1821,23 +1823,25 @@ fn start_capture(app: AppHandle) {
         // change: stale windows were reused and the metadata used the new geometry.
         let warm = overlays_are_warm(&app, &monitors);
         store_monitors(&app, &monitors);
-        {
+        if warm {
             let handle = app.clone();
             let windows_for = monitors.clone();
             let _ = app.run_on_main_thread(move || {
-                let built = std::time::Instant::now();
-                if warm {
-                    begin_warm_overlays(&handle, &windows_for);
-                } else {
-                    destroy_overlays(&handle);
-                    open_overlays(&handle, &windows_for, false);
+                if handle.state::<AppState>().capture_serial.load(Ordering::SeqCst) != serial
+                    || !overlay_is_open(&handle)
+                {
+                    diag("capture: stale warm-overlay wake skipped");
+                    return;
                 }
+                let built = Instant::now();
+                begin_warm_overlays(&handle, &windows_for);
                 diag(&format!(
-                    "capture: overlays {} in {} ms",
-                    if warm { "woken" } else { "built" },
+                    "capture: overlays woken in {} ms",
                     built.elapsed().as_millis()
                 ));
             });
+        } else {
+            rebuild_overlays(&app, monitors.clone(), serial);
         }
 
         match Session::start_with_monitors(&*backend, config, monitors) {
@@ -1857,6 +1861,74 @@ fn start_capture(app: AppHandle) {
             }
         }
     });
+}
+
+/// Number of overlay windows Tauri still knows about. A closed window stays here until
+/// its `Destroyed` event reaches the event loop, so this is also a "close completed" test.
+fn overlay_window_count(app: &AppHandle) -> usize {
+    app.webview_windows()
+        .keys()
+        .filter(|name| name.starts_with("overlay-"))
+        .count()
+}
+
+/// Cold path: close windows left over from a previous capture, wait for Tauri to forget
+/// their labels, then build. Rebuilding immediately after `close()` used to race the
+/// asynchronous `Destroyed` event: the first capture after wake hit
+/// `WindowLabelAlreadyExists`, produced no frame, and only the user's second F1 worked.
+fn rebuild_overlays(app: &AppHandle, monitors: Vec<Monitor>, serial: u64) {
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        if handle.state::<AppState>().capture_serial.load(Ordering::SeqCst) != serial
+            || !overlay_is_open(&handle)
+        {
+            diag("capture: stale overlay close skipped");
+            return;
+        }
+        let started = Instant::now();
+        destroy_overlays(&handle);
+        diag(&format!(
+            "capture: stale overlays closed in {} ms",
+            started.elapsed().as_millis()
+        ));
+    }) {
+        diag(&format!("capture: cannot schedule stale overlay close: {error}"));
+        return;
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while overlay_window_count(app) > 0 {
+        if app.state::<AppState>().capture_serial.load(Ordering::SeqCst) != serial
+            || !overlay_is_open(app)
+        {
+            diag("capture: stale overlay rebuild cancelled");
+            return;
+        }
+        if Instant::now() >= deadline {
+            diag("capture: stale overlays still present after 1500 ms");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let handle = app.clone();
+    let windows_for = monitors;
+    if let Err(error) = app.run_on_main_thread(move || {
+        if handle.state::<AppState>().capture_serial.load(Ordering::SeqCst) != serial
+            || !overlay_is_open(&handle)
+        {
+            diag("capture: cold overlay build skipped");
+            return;
+        }
+        let built = Instant::now();
+        open_overlays(&handle, &windows_for, false);
+        diag(&format!(
+            "capture: overlays built in {} ms",
+            built.elapsed().as_millis()
+        ));
+    }) {
+        diag(&format!("capture: cannot schedule cold overlay build: {error}"));
+    }
 }
 
 fn open_overlays(app: &AppHandle, monitors: &[Monitor], warming: bool) {
@@ -1925,6 +1997,7 @@ fn open_overlays(app: &AppHandle, monitors: &[Monitor], warming: bool) {
                 }
             }
             Err(error) => {
+                diag(&format!("overlay {index} build failed: {error}"));
                 eprintln!("cannot open the overlay for display {index}: {error}");
                 reset(app);
                 return;
@@ -1940,9 +2013,21 @@ fn overlays_are_warm(app: &AppHandle, monitors: &[Monitor]) -> bool {
     let state = app.state::<AppState>();
     let stored = match state.monitors.lock() {
         Ok(stored) => stored.clone(),
-        Err(_) => return false,
+        Err(_) => {
+            diag("warm: monitor state poisoned");
+            return false;
+        }
     };
-    if stored.len() != monitors.len() || monitors.is_empty() {
+    if monitors.is_empty() {
+        diag("warm: no displays");
+        return false;
+    }
+    if stored.len() != monitors.len() {
+        diag(&format!(
+            "warm: display count changed {} -> {}",
+            stored.len(),
+            monitors.len()
+        ));
         return false;
     }
     let same_layout = stored.iter().zip(monitors).all(|(was, now)| {
@@ -1951,17 +2036,28 @@ fn overlays_are_warm(app: &AppHandle, monitors: &[Monitor]) -> bool {
             && was.pixel_height == now.pixel_height
             && (was.scale - now.scale).abs() < 0.001
     });
+    if !same_layout {
+        diag("warm: display layout changed");
+        return false;
+    }
     // A removed display leaves an extra warm window behind; require an exact count so a
     // 2→1 monitor change rebuilds instead of reusing the stale second window (whose
     // overlay_meta would then be out of range).
-    let window_count = app
-        .webview_windows()
-        .keys()
-        .filter(|name| name.starts_with("overlay-"))
-        .count();
-    same_layout
-        && window_count == monitors.len()
-        && (0..monitors.len()).all(|index| app.get_webview_window(&label(index)).is_some())
+    let window_count = overlay_window_count(app);
+    if window_count != monitors.len() {
+        diag(&format!(
+            "warm: overlay window count {window_count} != {}",
+            monitors.len()
+        ));
+        return false;
+    }
+    for index in 0..monitors.len() {
+        if app.get_webview_window(&label(index)).is_none() {
+            diag(&format!("warm: overlay-{index} missing"));
+            return false;
+        }
+    }
+    true
 }
 
 /// Tells the pre-created overlays that a capture has started: the pages are already

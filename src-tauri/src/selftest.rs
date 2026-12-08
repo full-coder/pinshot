@@ -5,6 +5,7 @@
 //! present. Keeping them out of `main.rs` leaves the setup path readable.
 
 use crate::*;
+use std::sync::atomic::Ordering;
 use tauri::{Emitter, Manager};
 
 /// Installs whichever hook the command line asked for. Called once from `setup`.
@@ -84,6 +85,53 @@ pub(crate) fn install(app: &AppHandle) {
                 "cancel-selftest: {visible} visible / {} overlay window(s) left: {alive:?}",
                 alive.len()
             ));
+        });
+    }
+    // `--overlay-rebuild-selftest` closes the pre-warmed overlays and immediately rebuilds
+    // them through the cold path. It reproduces the post-wake label race without sleeping
+    // the machine; the fixed path must log both "closed" and "built" and end with one
+    // window per display.
+    if std::env::args().any(|arg| arg == "--overlay-rebuild-selftest") {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                if overlay_window_count(&handle) > 0 {
+                    break;
+                }
+            }
+            let monitors = match system().monitors() {
+                Ok(monitors) => monitors,
+                Err(error) => {
+                    diag(&format!("overlay-rebuild-selftest: no displays: {}", error.message));
+                    handle.exit(1);
+                    return;
+                }
+            };
+            let state = handle.state::<AppState>();
+            state.overlay_open.store(true, Ordering::SeqCst);
+            // Keep the cold build's safety net from flashing the hidden windows.
+            state.capturing.store(true, Ordering::SeqCst);
+            let serial = state.capture_serial.fetch_add(1, Ordering::SeqCst) + 1;
+            store_monitors(&handle, &monitors);
+            diag(&format!(
+                "overlay-rebuild-selftest: {} warm window(s), rebuilding",
+                overlay_window_count(&handle)
+            ));
+            rebuild_overlays(&handle, monitors.clone(), serial);
+            for _ in 0..200 {
+                if overlay_window_count(&handle) == monitors.len() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let count = overlay_window_count(&handle);
+            diag(&format!(
+                "overlay-rebuild-selftest: {count}/{} overlay window(s) after rebuild",
+                monitors.len()
+            ));
+            close_overlays(&handle);
+            handle.exit(if count == monitors.len() { 0 } else { 1 });
         });
     }
     // `--probe-selftest <ms>` waits for the warm overlays, starts one capture and

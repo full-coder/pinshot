@@ -50,7 +50,7 @@ const zh = {
   "overlay.longshot.copy": "复制长图",
   "overlay.longshot.copy.title": "复制长图到剪贴板",
   "overlay.longshot.save": "保存长图",
-  "overlay.longshot.skipped": "有 {frames} 帧因为滚动过快被跳过，长图里可能有缺口 —— 下次慢一点更完整",
+  "overlay.longshot.skipped": "仅界面提示，不会写入图片：有 {frames} 帧因滚动过快被跳过，长图可能有缺口。下次慢一点更完整。",
   "overlay.error.title": "无法开始截图",
 
   "settings.title": "设置",
@@ -160,7 +160,7 @@ const en: Record<TextKey, string> = {
   "overlay.longshot.copy": "Copy long image",
   "overlay.longshot.copy.title": "Copy the long image to the clipboard",
   "overlay.longshot.save": "Save long image",
-  "overlay.longshot.skipped": "{frames} frames were skipped because the page moved too fast — the long image may have gaps; scroll a little slower next time",
+  "overlay.longshot.skipped": "Preview only — not included in the image: {frames} frames were skipped because the page moved too fast, so the long image may have gaps. Scroll a little slower next time.",
   "overlay.error.title": "Capture could not start",
 
   "settings.title": "Settings",
