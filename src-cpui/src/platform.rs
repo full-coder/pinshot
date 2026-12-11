@@ -2,24 +2,32 @@
 //! screen-recording permission and clipboard image copy.
 
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
 use block2::RcBlock;
 use cpui::Waker;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+#[cfg(target_os = "macos")]
 use objc2::rc::Retained;
+#[cfg(target_os = "macos")]
 use objc2::runtime::AnyObject;
+#[cfg(target_os = "macos")]
 use objc2::{sel, DefinedClass, MainThreadOnly};
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSCursor, NSEvent, NSEventMask, NSImage, NSMenu,
     NSMenuItem, NSModalResponseOK, NSOpenPanel, NSRunningApplication, NSScreen, NSStatusBar,
     NSVariableStatusItemLength, NSWorkspace,
 };
+#[cfg(target_os = "macos")]
 use objc2_foundation::{ns_string, MainThreadMarker, NSString};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSObject, NSObjectProtocol};
 use pinshot_core::Config;
 
@@ -44,8 +52,10 @@ struct ScrollKeys {
 
 thread_local! {
     /// The app that was frontmost before a capture took over the screen.
+    #[cfg(target_os = "macos")]
     static PREVIOUS_APP: std::cell::RefCell<Option<Retained<NSRunningApplication>>> =
         const { std::cell::RefCell::new(None) };
+    #[cfg(target_os = "macos")]
     static SHELF: std::cell::RefCell<Vec<Retained<objc2_foundation::NSObject>>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// The manager along with each registered key and what it does.
@@ -54,6 +64,7 @@ thread_local! {
 
 /// Installs the menu-bar item and the global shortcuts, and returns the hotkey manager so it
 /// lives as long as the app.
+#[cfg(target_os = "macos")]
 pub fn install(sender: Sender<Command>, waker: Waker) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -63,6 +74,7 @@ pub fn install(sender: Sender<Command>, waker: Waker) {
     register_hotkeys(sender, waker);
 }
 
+#[cfg(target_os = "macos")]
 fn install_status_item(mtm: MainThreadMarker, sender: Sender<Command>, waker: Waker) {
     let delegate = TrayDelegate::new(mtm, sender, waker);
     let testing = std::env::var_os("PINSHOT_CPUI_TEST").is_some();
@@ -83,11 +95,7 @@ fn install_status_item(mtm: MainThreadMarker, sender: Sender<Command>, waker: Wa
 
     let menu = NSMenu::initWithTitle(
         NSMenu::alloc(mtm),
-        &NSString::from_str(if testing {
-            "PinShot Test"
-        } else {
-            "PinShot CPUI"
-        }),
+        &NSString::from_str(if testing { "PinShot Test" } else { "PinShot" }),
     );
     let entries: [(&str, &str, objc2::runtime::Sel); 5] = [
         (tr("截图", "Capture"), "", sel!(capture:)),
@@ -120,13 +128,16 @@ fn install_status_item(mtm: MainThreadMarker, sender: Sender<Command>, waker: Wa
     });
 }
 
+#[cfg(target_os = "macos")]
 use objc2::define_class;
 
+#[cfg(target_os = "macos")]
 struct TrayIvars {
     sender: Sender<Command>,
     waker: Waker,
 }
 
+#[cfg(target_os = "macos")]
 define_class!(
     #[unsafe(super = NSObject)]
     #[thread_kind = objc2::MainThreadOnly]
@@ -135,6 +146,7 @@ define_class!(
 
     unsafe impl NSObjectProtocol for TrayDelegate {}
 
+    #[cfg(target_os = "macos")]
     impl TrayDelegate {
         #[unsafe(method(capture:))]
         fn capture(&self, _sender: Option<&AnyObject>) {
@@ -344,6 +356,7 @@ pub fn capture_session() -> Result<pinshot_app::Session, String> {
     pinshot_app::Session::start(backend.as_ref(), config).map_err(|error| error.to_string())
 }
 
+#[cfg(target_os = "macos")]
 pub fn choose_directory() -> Option<PathBuf> {
     let mtm = MainThreadMarker::new()?;
     let panel = NSOpenPanel::openPanel(mtm);
@@ -358,6 +371,7 @@ pub fn choose_directory() -> Option<PathBuf> {
     Some(PathBuf::from(path.to_string()))
 }
 
+#[cfg(target_os = "macos")]
 pub fn set_launch_at_login(enabled: bool) {
     let Ok(home) = std::env::var("HOME") else {
         return;
@@ -416,6 +430,7 @@ pub fn save_png(png: &[u8]) -> Option<Result<PathBuf, String>> {
     Some(pinshot_app::write_file(&directory, None, png).map_err(|error| error.to_string()))
 }
 
+#[cfg(target_os = "macos")]
 pub fn alert(message: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -428,6 +443,7 @@ pub fn alert(message: &str) {
 
 /// Mouse position in the global, top-left-origin space used by `Ui::window_position`.
 /// Only the pin drag uses this; the capture overlay keeps cpui's window-relative pointer.
+#[cfg(target_os = "macos")]
 pub fn mouse_location() -> (f32, f32) {
     let Some(mtm) = MainThreadMarker::new() else {
         return (0.0, 0.0);
@@ -485,6 +501,7 @@ pub fn set_hand_target(hand: bool) {
 
 /// Installs a local mouse-moved monitor that applies the desired cursor on every move.
 /// This has to live as long as the app, so the block and monitor are intentionally leaked.
+#[cfg(target_os = "macos")]
 pub fn install_cursor_monitor() {
     let handler: RcBlock<dyn Fn(NonNull<NSEvent>) -> *mut NSEvent> =
         RcBlock::new(|event: NonNull<NSEvent>| {
@@ -505,12 +522,14 @@ pub fn install_cursor_monitor() {
 /// Sets the pointing-hand cursor directly. cpui already sets a window cursor on hover,
 /// but on some macOS windows that update does not reach the system immediately; this is a
 /// harmless fallback that makes buttons reliably show a hand.
+#[cfg(target_os = "macos")]
 pub fn hand_cursor_now() {
     NSCursor::pointingHandCursor().set();
 }
 
 /// Remembers which app had the keyboard before an overlay opened, so it can have it back
 /// when the overlay closes.
+#[cfg(target_os = "macos")]
 pub fn remember_frontmost() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -524,6 +543,7 @@ pub fn remember_frontmost() {
 }
 
 /// Returns the keyboard to the app remembered by [`remember_frontmost`].
+#[cfg(target_os = "macos")]
 pub fn restore_frontmost() {
     let previous = PREVIOUS_APP.with(|slot| slot.borrow_mut().take());
     if let Some(previous) = previous {
@@ -532,6 +552,7 @@ pub fn restore_frontmost() {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub fn activate() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -546,3 +567,131 @@ pub fn activate() {
         objc2_app_kit::NSApplicationActivationOptions::ActivateIgnoringOtherApps,
     );
 }
+
+// ── Windows ──────────────────────────────────────────────────────────────────
+// The UI code above is shared; only the platform glue differs. The global hotkeys,
+// capture backend, store and clipboard are already cross-platform.
+
+#[cfg(windows)]
+thread_local! {
+    static PREVIOUS_WINDOW: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(windows)]
+pub fn install(sender: Sender<Command>, waker: Waker) {
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+    use tray_icon::{Icon, TrayIconBuilder};
+
+    let capture = MenuItem::new("截图(&S)", true, None);
+    let pin_last = MenuItem::new("贴出最近一次截图(&P)", true, None);
+    let settings = MenuItem::new("设置(&G)", true, None);
+    let history = MenuItem::new("历史记录(&H)", true, None);
+    let quit = MenuItem::new("退出(&Q)", true, None);
+    let menu = Menu::new();
+    let _ = menu.append(&capture);
+    let _ = menu.append(&pin_last);
+    let _ = menu.append(&settings);
+    let _ = menu.append(&history);
+    let _ = menu.append(&quit);
+
+    let ids = [
+        capture.id().clone(),
+        pin_last.id().clone(),
+        settings.id().clone(),
+        history.id().clone(),
+        quit.id().clone(),
+    ];
+    let tx = sender.clone();
+    let wk = waker.clone();
+    MenuEvent::set_event_handler(Some(move |event| {
+        let command = if event.id == ids[0] {
+            Some(Command::Capture)
+        } else if event.id == ids[1] {
+            Some(Command::PinLast)
+        } else if event.id == ids[2] {
+            Some(Command::ShowSettings)
+        } else if event.id == ids[3] {
+            Some(Command::ShowHistory)
+        } else if event.id == ids[4] {
+            Some(Command::Quit)
+        } else {
+            None
+        };
+        if let Some(command) = command {
+            let _ = tx.send(command);
+            wk.wake();
+        }
+    }));
+
+    let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu));
+    let mut pixels = Vec::with_capacity(16 * 16 * 4);
+    for _ in 0..16 * 16 {
+        pixels.extend_from_slice(&[0x2f, 0x6f, 0xff, 0xff]);
+    }
+    if let Ok(icon) = Icon::from_rgba(pixels, 16, 16) {
+        builder = builder.with_icon(icon);
+    }
+    if let Ok(tray) = builder.build() {
+        std::mem::forget(tray);
+    }
+    // Menu items must live as long as the tray icon.
+    std::mem::forget((capture, pin_last, settings, history, quit));
+
+    register_hotkeys(sender, waker);
+}
+
+#[cfg(windows)]
+pub fn choose_directory() -> Option<PathBuf> {
+    rfd::FileDialog::new().pick_folder()
+}
+
+#[cfg(windows)]
+pub fn set_launch_at_login(_enabled: bool) {
+    // TODO: write/remove HKCU\Software\Microsoft\Windows\CurrentVersion\Run once the
+    // Windows installer lays down a stable executable path.
+}
+
+#[cfg(windows)]
+pub fn alert(message: &str) {
+    let _ = rfd::MessageDialog::new()
+        .set_title("PinShot")
+        .set_description(message)
+        .show();
+}
+
+#[cfg(windows)]
+pub fn mouse_location() -> (f32, f32) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT { x: 0, y: 0 };
+    unsafe { GetCursorPos(&mut point) };
+    (point.x as f32, point.y as f32)
+}
+
+// winit applies window cursors directly on Windows; no event monitor is needed.
+#[cfg(windows)]
+pub fn install_cursor_monitor() {}
+
+#[cfg(windows)]
+pub fn hand_cursor_now() {}
+
+#[cfg(windows)]
+pub fn remember_frontmost() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    PREVIOUS_WINDOW.with(|slot| slot.set(unsafe { GetForegroundWindow() } as isize));
+}
+
+#[cfg(windows)]
+pub fn restore_frontmost() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_SHOW};
+    let window = PREVIOUS_WINDOW.with(|slot| slot.replace(0));
+    if window != 0 {
+        unsafe {
+            ShowWindow(window as _, SW_SHOW);
+            SetForegroundWindow(window as _);
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn activate() {}

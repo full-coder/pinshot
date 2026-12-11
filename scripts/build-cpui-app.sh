@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/src-cpui/target/release/PinShot CPUI.app"
+APP="$ROOT/src-cpui/target/release/PinShot.app"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 cargo build --release --manifest-path "$ROOT/src-cpui/Cargo.toml"
