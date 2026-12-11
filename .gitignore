@@ -5,6 +5,12 @@
 # The desktop shell has its own target dir (the rule above is anchored to the root).
 /src-tauri/target
 
+# Native macOS shell.
+/src-macos/target
+
+# CPUI shell.
+/src-cpui/target
+
 # Node (Tauri shell, added in M0)
 node_modules/
 /dist

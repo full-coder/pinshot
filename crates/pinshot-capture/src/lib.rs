@@ -14,7 +14,7 @@ pub mod windows;
 #[cfg(target_os = "windows")]
 pub mod win;
 
-use pinshot_core::{Error, Image, Monitor, Point, Result};
+use pinshot_core::{Error, Image, Monitor, Point, Rect, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
@@ -30,6 +30,14 @@ pub trait CaptureBackend: Send + Sync {
 
     /// Grabs one display's current contents as RGBA in device pixels.
     fn grab(&self, monitor: &Monitor) -> Result<Image>;
+
+    /// Grabs only `rect` (in monitor points). The default crops a full grab; platforms
+    /// with a native region capture override this because scrolling capture needs a much
+    /// higher frame rate than a full-screen grab allows.
+    fn grab_rect(&self, monitor: &Monitor, rect: Rect) -> Result<Image> {
+        let pixel = monitor.rect_to_pixel(rect);
+        Ok(self.grab(monitor)?.crop(pixel))
+    }
 
     /// Grabs every display. Backends override this to run the displays in parallel:
     /// a 5K + 1080p pair costs 200 ms serially and ~110 ms concurrently, and the
@@ -126,7 +134,8 @@ pub mod macos {
         kCGColorSpaceSRGB, CGBitmapContextCreate, CGColorSpace, CGContext, CGDirectDisplayID,
         CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayCreateImage, CGDisplayIsBuiltin,
         CGDisplayIsMain, CGDisplayMode, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGEvent,
-        CGGetActiveDisplayList, CGImage, CGPreflightScreenCaptureAccess,
+        CGGetActiveDisplayList, CGImage, CGPreflightScreenCaptureAccess, CGWindowImageOption,
+        CGWindowListCreateImage, CGWindowListOption,
     };
     use pinshot_core::{Error, Image, Monitor, Point, Rect, Result};
     use std::ffi::c_void;
@@ -214,9 +223,12 @@ pub mod macos {
                 Error::permission("macOS returned no image for this display")
                     .with_hint("确认「系统设置 → 隐私与安全性 → 屏幕录制」里已勾选 PinShot")
             })?;
+            self.image_to_rgba(&image)
+        }
 
-            let width = CGImage::width(Some(&image));
-            let height = CGImage::height(Some(&image));
+        fn image_to_rgba(&self, image: &CGImage) -> Result<Image> {
+            let width = CGImage::width(Some(image));
+            let height = CGImage::height(Some(image));
             if width == 0 || height == 0 {
                 return Err(Error::internal("the display reported an empty frame"));
             }
@@ -247,7 +259,7 @@ pub mod macos {
                     height: height as f64,
                 },
             };
-            CGContext::draw_image(Some(&context), rect, Some(&image));
+            CGContext::draw_image(Some(&context), rect, Some(image));
             drop(context);
 
             Image::from_rgba(width as u32, height as u32, pixels)
@@ -278,6 +290,40 @@ pub mod macos {
                 ));
             }
             self.copy_pixels(monitor.id)
+        }
+
+        fn grab_rect(&self, monitor: &Monitor, rect: Rect) -> Result<Image> {
+            if !self.permission_granted() {
+                return Err(Error::permission(
+                    "macOS is not allowing PinShot to read the screen",
+                ));
+            }
+            // `CGDisplayCreateImage` copies the whole display and on this hardware takes
+            // 300–800 ms, far slower than a page scrolls. `CGWindowListCreateImage` with a
+            // screen rectangle is the same pixels in 1–10 ms, which is what scrolling
+            // capture needs. Deprecated, but the replacement (ScreenCaptureKit) needs a
+            // stream; keep this until that lands.
+            #[allow(deprecated)]
+            let image = CGWindowListCreateImage(
+                CGRect {
+                    origin: CGPoint {
+                        x: (monitor.bounds.x + rect.x) as f64,
+                        y: (monitor.bounds.y + rect.y) as f64,
+                    },
+                    size: CGSize {
+                        width: rect.w as f64,
+                        height: rect.h as f64,
+                    },
+                },
+                CGWindowListOption::OptionOnScreenOnly,
+                0,
+                CGWindowImageOption::BestResolution,
+            )
+            .ok_or_else(|| {
+                Error::permission("macOS returned no image for this rect")
+                    .with_hint("确认「系统设置 → 隐私与安全性」里已勾选 PinShot")
+            })?;
+            self.image_to_rgba(&image)
         }
 
         fn grab_all(&self, monitors: &[Monitor]) -> Result<Vec<Image>> {

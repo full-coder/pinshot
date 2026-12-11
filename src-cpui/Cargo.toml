@@ -1,0 +1,53 @@
+[package]
+name = "pinshot-cpui"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "PinShot shell rendered by CPUI (CPU), matching the web UI"
+
+[dependencies]
+pinshot-core = { path = "../crates/pinshot-core" }
+pinshot-app = { path = "../crates/pinshot-app" }
+pinshot-capture = { path = "../crates/pinshot-capture" }
+pinshot-store = { path = "../crates/pinshot-store" }
+pinshot-stitch = { path = "../crates/pinshot-stitch" }
+pinshot-ocr = { path = "../crates/pinshot-ocr" }
+
+# The UI toolkit: immediate mode, CPU rendered, Apache-2.0.
+block2 = "0.6.2"
+cpui = "0.2.0"
+cpui-render = "0.2.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# Platform glue the toolkit does not cover: menu-bar item, global hotkeys, panels.
+global-hotkey = "0.8"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSAlert",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSImage",
+    "NSMenu",
+    "NSCursor",
+    "NSEvent",
+    "NSMenuItem",
+    "NSOpenPanel",
+    "NSScreen",
+    "NSStatusBar",
+    "NSStatusItem",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+    "block2",
+] }
+objc2-foundation = { version = "0.3", features = [
+    "NSArray",
+    "NSData",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSString",
+] }

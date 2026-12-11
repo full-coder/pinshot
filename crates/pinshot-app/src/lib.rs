@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub struct Session {
     pub config: Config,
     monitors: Vec<Monitor>,
-    frames: Vec<Image>,
+    frames: Vec<Arc<Image>>,
 }
 
 impl Session {
@@ -55,7 +55,20 @@ impl Session {
         Ok(Self {
             config,
             monitors,
-            frames,
+            frames: frames.into_iter().map(Arc::new).collect(),
+        })
+    }
+
+    /// Builds a session from already-captured frames. Used by native-shell previews and
+    /// tests so the UI can be exercised without reading the user's screen.
+    pub fn from_frames(config: Config, monitors: Vec<Monitor>, frames: Vec<Image>) -> Result<Self> {
+        if frames.len() != monitors.len() {
+            return Err(Error::internal("frame count does not match the display list"));
+        }
+        Ok(Self {
+            config,
+            monitors,
+            frames: frames.into_iter().map(Arc::new).collect(),
         })
     }
 
@@ -64,12 +77,16 @@ impl Session {
     }
 
     pub fn frame(&self, index: usize) -> Option<&Image> {
-        self.frames.get(index)
+        self.frames.get(index).map(Arc::as_ref)
+    }
+
+    pub fn frame_arc(&self, index: usize) -> Option<Arc<Image>> {
+        self.frames.get(index).cloned()
     }
 
     /// Total bytes held by the frozen frames.
     pub fn memory(&self) -> usize {
-        self.frames.iter().map(Image::memory).sum()
+        self.frames.iter().map(|frame| frame.memory()).sum()
     }
 
     /// Crops one monitor's frame.

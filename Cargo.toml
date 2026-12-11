@@ -11,7 +11,7 @@ members = [
 ]
 # The Tauri shell is built separately: keeping it out of the workspace means
 # `cargo test` does not pay for a Tauri rebuild.
-exclude = ["src-tauri"]
+exclude = ["src-tauri", "src-macos", "src-cpui"]
 
 [workspace.package]
 version = "0.1.0"
