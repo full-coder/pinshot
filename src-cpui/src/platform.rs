@@ -409,9 +409,11 @@ pub fn copy_png(png: &[u8]) -> bool {
         .is_some()
 }
 
-pub fn save_png(png: &[u8]) -> Result<PathBuf, String> {
-    let (config, _) = Config::load();
-    pinshot_app::write_file(&config.export.save_dir, None, png).map_err(|error| error.to_string())
+/// Saves after asking for a folder. `None` means the user cancelled the panel; `Some(Err)`
+/// is a real write failure and should be shown to the user.
+pub fn save_png(png: &[u8]) -> Option<Result<PathBuf, String>> {
+    let directory = choose_directory()?;
+    Some(pinshot_app::write_file(&directory, None, png).map_err(|error| error.to_string()))
 }
 
 pub fn alert(message: &str) {

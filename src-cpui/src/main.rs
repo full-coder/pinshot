@@ -30,6 +30,39 @@ use scene::{RectF, Scene};
 use overlay::{BarAction, OverlayState, TAG_BASE};
 use pins::PinState;
 
+/// Mirrors an export into local history. Failures are never fatal: losing a history row
+/// must not cost the user their screenshot. Thumbnails are prepared here so opening the
+/// history window reads small cached files instead of decoding a full-size PNG per card.
+fn record_history(png: &[u8], width: u32, height: u32, scale: f32, kind: &str) {
+    if png.is_empty() {
+        return;
+    }
+    let directory = pinshot_core::config::data_dir().join("history");
+    let Ok(mut store) = pinshot_store::Store::open(&directory) else {
+        return;
+    };
+    let export = pinshot_app::Export {
+        path: None,
+        width,
+        height,
+        png: Arc::from(png),
+        copied_to_clipboard: false,
+    };
+    let Ok(id) = pinshot_app::record(&mut store, &export, kind, scale) else {
+        return;
+    };
+    let cache = directory.join("thumbs").join(format!("{id}.png"));
+    if cache.exists() {
+        return;
+    }
+    if let Ok(thumb) = pinshot_app::thumbnail(png, 320) {
+        if let Some(parent) = cache.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(cache, thumb);
+    }
+}
+
 pub enum Command {
     Capture,
     PinLast,
@@ -501,12 +534,21 @@ impl App for Shell {
                     ui.close_window();
                 }
                 long::LongAction::Save => {
-                    if let Some(state) = self.long.as_ref() {
-                        if let Err(error) = platform::save_png(&state.png) {
-                            platform::alert(&error);
+                    let done = if let Some(state) = self.long.as_ref() {
+                        match platform::save_png(&state.png) {
+                            Some(Ok(_)) => true,
+                            Some(Err(error)) => {
+                                platform::alert(&error);
+                                true
+                            }
+                            None => false,
                         }
+                    } else {
+                        false
+                    };
+                    if done {
+                        ui.close_window();
                     }
-                    ui.close_window();
                 }
                 long::LongAction::Close => ui.close_window(),
                 long::LongAction::None => {}
@@ -603,6 +645,10 @@ impl App for Shell {
                     skipped,
                 } => {
                     platform::unregister_scroll_keys();
+                    let history_png = Arc::from(png.as_slice());
+                    std::thread::spawn(move || {
+                        record_history(&history_png, width, height, 1.0, "scroll");
+                    });
                     if let Some(window) = self.hud_window.take() {
                         app.close_window(window);
                     }
@@ -634,28 +680,34 @@ impl App for Shell {
                     height,
                     scale,
                     origin,
-                } => match action {
-                    BarAction::Copy => {
-                        let _ = platform::copy_png(&png);
-                    }
-                    BarAction::Save => {
-                        if let Err(error) = platform::save_png(&png) {
-                            self.send(Command::Failure(error));
+                } => {
+                    let history_png = Arc::from(png.as_slice());
+                    std::thread::spawn(move || {
+                        record_history(&history_png, width, height, scale, "snip");
+                    });
+                    match action {
+                        BarAction::Copy => {
+                            let _ = platform::copy_png(&png);
                         }
-                    }
-                    BarAction::Pin => {
-                        if let Ok(image) = pinshot_app::decode_png(&png) {
-                            self.open_pin(
-                                app,
-                                Arc::new(image),
-                                Arc::new(png),
-                                (width as f32 / scale, height as f32 / scale),
-                                origin,
-                            );
+                        BarAction::Save => {
+                            if let Some(Err(error)) = platform::save_png(&png) {
+                                self.send(Command::Failure(error));
+                            }
                         }
+                        BarAction::Pin => {
+                            if let Ok(image) = pinshot_app::decode_png(&png) {
+                                self.open_pin(
+                                    app,
+                                    Arc::new(image),
+                                    Arc::new(png),
+                                    (width as f32 / scale, height as f32 / scale),
+                                    origin,
+                                );
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                },
+                }
                 Command::OpenPin {
                     image,
                     png,

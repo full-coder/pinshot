@@ -128,7 +128,6 @@ impl HistoryState {
                                         theme::card_border()
                                     },
                                 )
-                                .overflow_hidden()
                                 .children(|ui| {
                                     if let Some(thumb) = thumb {
                                         if crate::hand_cursor(ui, |ui| {

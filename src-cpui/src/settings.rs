@@ -143,21 +143,6 @@ impl SettingsState {
                                 ui.text(tr("已就绪", "Ready")).text_sm().muted();
                             },
                         );
-                        row(
-                            ui,
-                            tr("保留预热窗口", "Keep warm windows"),
-                            Some(tr(
-                                "开启后截图框常驻内存，隔多久第一次截图都快；关闭时每次截图后 60 秒释放。",
-                                "Keeps the overlay in memory so every capture is fast; off releases it 60s after a capture.",
-                            )),
-                            |ui| {
-                                let mut warm = self.config.general.keep_warm;
-                                if ui.switch(&mut warm, "").changed() {
-                                    self.config.general.keep_warm = warm;
-                                    changed = true;
-                                }
-                            },
-                        );
                     });
 
                     // 保存
